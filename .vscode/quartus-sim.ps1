@@ -3,6 +3,7 @@
 param(
     [string]$Tb = "",
     [string]$Top = "",
+    [string]$Viewer = "",
     [switch]$Open
 )
 
@@ -141,11 +142,66 @@ foreach ($l in $rOut) {
 Write-Output ""
 if ($rCode -ne 0) { Fail ("仿真执行失败（退出码 " + $rCode + "）。") 5 }
 
+# ---------- 自动去重：移除顶层激励中与子模块共享同一 ID 的重复信号定义 ----------
+function Remove-VcdDuplicateTopVars([string]$VcdPath) {
+    try {
+        $headerLines = New-Object System.Collections.Generic.List[string]
+        $sr = New-Object System.IO.StreamReader($VcdPath, [System.Text.Encoding]::ASCII)
+        $foundEndDef = $false
+        $restText = ""
+        try {
+            while (-not $sr.EndOfStream) {
+                $line = $sr.ReadLine()
+                $headerLines.Add($line)
+                if ($line -match '^\s*\$enddefinitions\b') {
+                    $foundEndDef = $true
+                    break
+                }
+            }
+            if (-not $foundEndDef) { return }
+            $restText = $sr.ReadToEnd()
+        }
+        finally { $sr.Close() }
+
+        # 第一遍：收集所有子模块（depth >= 2）里的 VCD 信号 ID
+        $depth = 0
+        $innerIds = New-Object 'System.Collections.Generic.HashSet[string]'
+        foreach ($l in $headerLines) {
+            if ($l -match '^\s*\$scope\b') { $depth++ }
+            elseif ($l -match '^\s*\$upscope\b') { if ($depth -gt 0) { $depth-- } }
+            elseif ($depth -ge 2 -and $l -match '^\s*\$var\s+\S+\s+\d+\s+(\S+)\s+') {
+                [void]$innerIds.Add($Matches[1])
+            }
+        }
+        if ($innerIds.Count -eq 0) { return }
+
+        # 第二遍：移除顶层（depth == 1）中与子模块重复的信号定义
+        $depth = 0
+        $newHeader = New-Object System.Collections.Generic.List[string]
+        $removed = 0
+        foreach ($l in $headerLines) {
+            if ($l -match '^\s*\$scope\b') { $depth++; $newHeader.Add($l) }
+            elseif ($l -match '^\s*\$upscope\b') { if ($depth -gt 0) { $depth-- }; $newHeader.Add($l) }
+            elseif ($depth -eq 1 -and $l -match '^\s*\$var\s+\S+\s+\d+\s+(\S+)\s+' -and $innerIds.Contains($Matches[1])) {
+                $removed++
+            }
+            else { $newHeader.Add($l) }
+        }
+        if ($removed -eq 0) { return }
+
+        $out = ($newHeader -join "`r`n") + "`r`n" + $restText
+        [System.IO.File]::WriteAllText($VcdPath, $out, [System.Text.Encoding]::ASCII)
+    }
+    catch { }
+}
+
 # ---------- 找 .vcd ----------
 $vcd = Get-ChildItem -LiteralPath $projDir -Filter '*.vcd' -File -Recurse -Depth 2 -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 
 if ($vcd) {
+    Remove-VcdDuplicateTopVars $vcd.FullName
+    $vcd = Get-Item -LiteralPath $vcd.FullName
     Write-Output ("[完成] 波形：" + $vcd.FullName)
     Write-Output ("       大小 " + [math]::Round($vcd.Length / 1KB, 1) + " KB，生成于 " + $vcd.LastWriteTime.ToString('HH:mm:ss'))
 }
@@ -166,7 +222,8 @@ if ($Open) {
     }
     $waveScript = Join-Path $PSScriptRoot 'quartus-wave.ps1'
     if (Test-Path -LiteralPath $waveScript) {
-        & $waveScript -Vcd $vcd.FullName
+        if ($Viewer) { & $waveScript -Vcd $vcd.FullName -Viewer $Viewer }
+        else { & $waveScript -Vcd $vcd.FullName }
     }
     else {
         Write-Output ("[提示] 找不到 quartus-wave.ps1，请手动打开：" + $vcd.FullName)

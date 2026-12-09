@@ -39,7 +39,7 @@ $qsf = Join-Path $projDir ($projName + '.qsf')
 if (-not (Test-Path -LiteralPath $qsf)) { Fail ("找不到 " + $qsf) 2 }
 
 # ---------- 从 .qsf 读当前顶层与已有约束 ----------
-$qsfLines = @(Get-Content -LiteralPath $qsf -Encoding ASCII)
+$qsfLines = @(Get-Content -LiteralPath $qsf -Encoding UTF8)
 $topName = ""
 $assigned = @{}
 foreach ($line in $qsfLines) {
@@ -52,24 +52,60 @@ foreach ($line in $qsfLines) {
 }
 if (-not $topName) { $topName = $projName }
 
+# ---------- 辅助：从指定下标起提取一对平衡圆括号内部内容 ----------
+function Read-BalancedParen {
+    param([string]$Text, [int]$OpenIndex)
+    if ($OpenIndex -lt 0 -or $OpenIndex -ge $Text.Length -or $Text[$OpenIndex] -ne '(') { return $null }
+    $depth = 0
+    for ($i = $OpenIndex; $i -lt $Text.Length; $i++) {
+        $c = $Text[$i]
+        if ($c -eq '(') { $depth++ }
+        elseif ($c -eq ')') {
+            $depth--
+            if ($depth -eq 0) {
+                return [pscustomobject]@{
+                    Inner    = $Text.Substring($OpenIndex + 1, $i - $OpenIndex - 1)
+                    EndIndex = $i
+                }
+            }
+        }
+    }
+    return $null
+}
+
 # ---------- 解析顶层模块的端口 ----------
 function Get-ModulePorts {
     param([string]$Dir, [string]$Module)
 
-    $srcs = @(Get-ChildItem -LiteralPath $Dir -Include '*.v', '*.sv', '*.vh', '*.svh' -File -Recurse -Depth 2 -ErrorAction SilentlyContinue)
+    $srcs = @(Get-ChildItem -LiteralPath $Dir -Include '*.v', '*.sv', '*.vh', '*.svh' -File -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -notmatch '\\(tb|db|incremental_db|output_files|simulation)\\' })
     $ports = @()
 
     foreach ($s in $srcs) {
-        $content = Get-Content -LiteralPath $s.FullName -Raw -Encoding UTF8
-        # 抓 module <名字> ( ... ); 这一段（允许多行、允许 #(参数) 前缀）
-        $pat = '(?is)\bmodule\s+' + [regex]::Escape($Module) + '\s*(?:#\s*\(.*?\)\s*)?\((.*?)\)\s*;'
-        $m = [regex]::Match($content, $pat)
-        if (-not $m.Success) { continue }
+        $raw = Get-Content -LiteralPath $s.FullName -Raw -Encoding UTF8
+        if (-not $raw) { continue }
+        # 先去掉注释，防止注释里的括号/关键字干扰解析
+        $content = [regex]::Replace($raw, '(?s)/\*.*?\*/', ' ')
+        $content = [regex]::Replace($content, '//[^\r\n]*', ' ')
 
-        $body = $m.Groups[1].Value
-        # 先去掉注释，否则 "// 板上的 LED" 这类注释会被当成端口名
-        $body = [regex]::Replace($body, '(?s)/\*.*?\*/', ' ')
-        $body = [regex]::Replace($body, '//[^\r\n]*', ' ')
+        $mHead = [regex]::Match($content, '(?is)\bmodule\s+' + [regex]::Escape($Module) + '\b')
+        if (-not $mHead.Success) { continue }
+
+        $pos = $mHead.Index + $mHead.Length
+        while ($pos -lt $content.Length -and [char]::IsWhiteSpace($content[$pos])) { $pos++ }
+        # 跳过可选的 #(参数列表)，支持嵌套括号
+        if ($pos -lt $content.Length -and $content[$pos] -eq '#') {
+            $pos++
+            while ($pos -lt $content.Length -and [char]::IsWhiteSpace($content[$pos])) { $pos++ }
+            $paramBlk = Read-BalancedParen -Text $content -OpenIndex $pos
+            if (-not $paramBlk) { continue }
+            $pos = $paramBlk.EndIndex + 1
+            while ($pos -lt $content.Length -and [char]::IsWhiteSpace($content[$pos])) { $pos++ }
+        }
+        $portBlk = Read-BalancedParen -Text $content -OpenIndex $pos
+        if (-not $portBlk) { continue }
+
+        $body = $portBlk.Inner
         # 按顶层逗号切分（忽略方括号/圆括号内的逗号）
         $depth = 0; $cur = ''
         $tokens = @()
@@ -81,15 +117,29 @@ function Get-ModulePorts {
         }
         if ($cur.Trim()) { $tokens += $cur }
 
+        # ANSI 端口列表：支持逗号连写（如 input wire clk, rst_n）继承前一项的方向与位宽
+        $lastDir = ''
+        $lastWidth = ''
         foreach ($t in $tokens) {
             $t = $t.Trim()
             if (-not $t) { continue }
-            if ($t -notmatch '(?i)\b(input|output|inout)\b') { continue }
-            $dir = $Matches[1].ToLower()
-            $width = ''
-            if ($t -match '(\[[^\]]*\])') { $width = $Matches[1] }
+            $tClean = [regex]::Replace($t, '=.*$', '').Trim()
+            if ($tClean -match '(?i)\b(input|output|inout)\b') {
+                $dir = $Matches[1].ToLower()
+                $width = ''
+                if ($tClean -match '(\[[^\]]*\])') { $width = $Matches[1] }
+                $lastDir = $dir
+                $lastWidth = $width
+            }
+            elseif ($lastDir) {
+                $dir = $lastDir
+                $width = if ($tClean -match '(\[[^\]]*\])') { $Matches[1] } else { $lastWidth }
+            }
+            else {
+                continue
+            }
             # 端口名：整段里最后一个标识符
-            $ids = [regex]::Matches($t, '[A-Za-z_][A-Za-z0-9_$]*')
+            $ids = [regex]::Matches($tClean, '[A-Za-z_][A-Za-z0-9_$]*')
             if ($ids.Count -eq 0) { continue }
             $name = $ids[$ids.Count - 1].Value
             if ($name -match '^(?i)(input|output|inout|wire|reg|logic|signed|unsigned)$') { continue }
@@ -98,26 +148,32 @@ function Get-ModulePorts {
         break
     }
 
-    # 非 ANSI 写法兜底：module m(a,b); 再在模块体内声明 input/output
+    # 非 ANSI 写法兜底：module m(a,b); 再在模块体内声明 input/output（同样支持逗号连写）
     if ($ports.Count -eq 0) {
         foreach ($s in $srcs) {
-            $content = Get-Content -LiteralPath $s.FullName -Raw -Encoding UTF8
+            $raw = Get-Content -LiteralPath $s.FullName -Raw -Encoding UTF8
+            if (-not $raw) { continue }
+            $content = [regex]::Replace($raw, '(?s)/\*.*?\*/', ' ')
+            $content = [regex]::Replace($content, '//[^\r\n]*', ' ')
             $patBody = '(?is)\bmodule\s+' + [regex]::Escape($Module) + '\b(.*?)\bendmodule'
             $mb = [regex]::Match($content, $patBody)
             if (-not $mb.Success) { continue }
-            # 同样先去掉注释
-            $bodyTxt = [regex]::Replace($mb.Groups[1].Value, '(?s)/\*.*?\*/', ' ')
-            $bodyTxt = [regex]::Replace($bodyTxt, '//[^\r\n]*', ' ')
+            $bodyTxt = $mb.Groups[1].Value
             foreach ($mm in [regex]::Matches($bodyTxt, '(?im)^\s*(input|output|inout)\b[^;]*;')) {
-                $stmt = $mm.Value
+                $stmt = $mm.Value.Trim().TrimEnd(';')
                 if ($stmt -notmatch '(?i)\b(input|output|inout)\b') { continue }
                 $dir = $Matches[1].ToLower()
                 $width = ''
                 if ($stmt -match '(\[[^\]]*\])') { $width = $Matches[1] }
-                $ids = [regex]::Matches(($stmt -replace '^\s*(input|output|inout)',''), '[A-Za-z_][A-Za-z0-9_$]*')
-                if ($ids.Count -eq 0) { continue }
-                $name = $ids[$ids.Count - 1].Value
-                $ports += [pscustomobject]@{ Name = $name; Dir = $dir; Width = $width }
+                $rest = $stmt -replace '^\s*(?i)(input|output|inout)\b', ''
+                $rest = [regex]::Replace($rest, '\[[^\]]*\]', ' ')
+                foreach ($part in ($rest -split ',')) {
+                    $ids = [regex]::Matches($part, '[A-Za-z_][A-Za-z0-9_$]*')
+                    if ($ids.Count -eq 0) { continue }
+                    $name = $ids[$ids.Count - 1].Value
+                    if ($name -match '^(?i)(input|output|inout|wire|reg|logic|signed|unsigned)$') { continue }
+                    $ports += [pscustomobject]@{ Name = $name; Dir = $dir; Width = $width }
+                }
             }
             if ($ports.Count -gt 0) { break }
         }
@@ -154,18 +210,12 @@ if ($List) {
     exit 0
 }
 
-# ---------- -List：只打印端口和当前绑定 ----------
-if ($List) {
-    Show-Ports -Ports $ports -Assigned $assigned
-    exit 0
-}
-
-# ---------- 规整引脚号：23 / PIN_23 / pin23 → PIN_23 ----------
+# ---------- 规整引脚号：23 / PIN_23 / E1 / pin_aa12 → PIN_23 / PIN_E1 / PIN_AA12 ----------
 function Normalize-Pin {
     param([string]$Raw)
     $x = $Raw.Trim() -replace '^(?i)pin_?', ''
-    if ($x -notmatch '^[0-9]+$') { return $null }
-    return ('PIN_' + $x)
+    if ($x -notmatch '^[A-Za-z]{0,2}[0-9]{1,3}$') { return $null }
+    return ('PIN_' + $x.ToUpper())
 }
 
 # 收集改动：signal -> 新引脚（空字符串表示清除约束）
@@ -217,22 +267,11 @@ elseif ($Pick -or $Signal -eq "") {
 # ---------- 单个指定：-Signal clk -Pin 23（兼容旧用法） ----------
 else {
     $norm = Normalize-Pin $Pin
-    if (-not $norm) { Fail ("引脚号只能是数字，例如 23（当前输入：" + $Pin + "）。") 5 }
+    if (-not $norm) { Fail ("引脚号格式非法，例如 23 或 E1（当前输入：" + $Pin + "）。") 5 }
     if (-not ($ports | Where-Object { $_.Name -ieq $Signal })) {
         Fail ("顶层 " + $topName + " 没有端口 " + $Signal + "。") 6
     }
     $changes[$Signal] = $norm
-}
-
-# ---------- 查重：同一个引脚不能给两个信号 ----------
-$byPin = @{}
-foreach ($s in $changes.Keys) {
-    $v = $changes[$s]
-    if (-not $v) { continue }
-    if ($byPin.ContainsKey($v)) {
-        Fail ("引脚 " + $v + " 被重复分配：" + $byPin[$v] + " 和 " + $s + "。本次未修改任何文件。") 7
-    }
-    $byPin[$v] = $s
 }
 
 # ---------- 沿用 .qsf 里已有的大小写，避免 led / LED 两套写法 ----------
@@ -241,6 +280,23 @@ foreach ($s in $changes.Keys) {
     $exist = @($assigned.Keys | Where-Object { $_ -ieq $s })
     $name = if ($exist.Count -gt 0) { $exist[0] } else { $s }
     $resolved[$name] = $changes[$s]
+}
+
+# ---------- 查重：合并 .qsf 已有约束与本次改动，同一引脚不能给两个信号 ----------
+$finalAssigned = [ordered]@{}
+foreach ($k in $assigned.Keys) { $finalAssigned[$k] = $assigned[$k] }
+foreach ($s in $resolved.Keys) {
+    if ($resolved[$s]) { $finalAssigned[$s] = $resolved[$s] }
+    else { $finalAssigned.Remove($s) }
+}
+$byPin = @{}
+foreach ($s in $finalAssigned.Keys) {
+    $v = $finalAssigned[$s].ToUpper()
+    if (-not $v) { continue }
+    if ($byPin.ContainsKey($v)) {
+        Fail ("引脚 " + $v + " 被重复分配：" + $byPin[$v] + " 和 " + $s + "。本次未修改任何文件。") 7
+    }
+    $byPin[$v] = $s
 }
 
 # ---------- 一次性改 .qsf ----------
@@ -265,7 +321,7 @@ foreach ($s in $resolved.Keys) {
         $added += ("[清除] " + $s)
     }
 }
-Set-Content -LiteralPath $qsf -Value $keep -Encoding ASCII
+[System.IO.File]::WriteAllText($qsf, (($keep -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 
 Write-Output ""
 Write-Output "=== 本次写入 ==="

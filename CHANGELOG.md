@@ -2,6 +2,18 @@
 
 本项目按版本号组织更新与提交，版本规则见 `README.md` 中的「版本与 Commit 规范」。
 
+## [v2.0] - 2026-12-09
+
+### 新增功能（Added）
+- 统一源码目录：`.vscode/quartus-new-project.ps1` 新建工程生成的初始顶层文件改放至 `rtl\<工程名>.v` 并登记 `rtl/<工程名>.v`，与后续新建模块保持同一目录。
+- 新增 **`Quartus: 02 新建顶层实体`** 任务与 `.vscode/quartus-new-module.ps1`：在 VS Code 顶部输入栏输入模块名回车一步完成（固定生成于 `rtl\<模块名>.v`、纯注释风格、自动登记 `.qsf` 并直接设为顶层实体、打开文件，无需终端交互）。
+- 新增 **波形双模式切换**（`gtkwave` / `vscode`）与自动去重：`.vscode/toolchain.json` 增加 `waveViewer`（默认 `gtkwave`），新增 **`Quartus: 07 切换波形查看器`** 任务；`安装.cmd`（`quartus-setup.ps1`）自动检测并询问安装 `lramseyer.vaporview`，同时写入 VaporView 默认设置（短信号名、自动刷新、自动静默保存会话）；`quartus-sim.ps1` 产出 `.vcd` 后自动清理顶层激励与子模块重复的信号定义；`quartus-wave.ps1` 首次以 VaporView 打开 `.vcd` 时自动预建同名空白 `.json` 会话文件避免弹窗，未装插件时直接报错提示。
+
+### 缺陷修复（Fixed）
+- 修复 `.vscode/quartus-pin.ps1` 仅接受纯数字引脚号的限制，现同时兼容数字脚（`23`）与 BGA 字母+数字脚（`E1`、`AA12`）。
+- 修复 `.vscode/quartus-pin.ps1` 端口解析缺陷：支持 ANSI 与非 ANSI 逗号连写端口（如 `input wire clk, rst_n`）、支持参数列表 `#(...)` 嵌套括号，并排除 `tb`/`db`/`incremental_db`/`output_files`/`simulation` 目录；移除重复 `-List` 分支。
+- 修复 `.vscode/quartus-pin.ps1` 引脚查重仅校验单次输入的漏洞，现合并 `.qsf` 既有绑定进行跨信号防撞脚检测，并改用无 BOM UTF-8 读写 `.qsf`。
+
 ## [v1.0] - 2026-12-09
 
 ### 初始发布（Initial Release）

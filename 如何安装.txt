@@ -3,7 +3,7 @@ FPGA 环境安装包
 
 两个双击即可运行的入口：
 
-  安装.cmd      配环境：找 Quartus、缺 OSS CAD Suite 就自动下载解压、写环境变量、体检
+  安装.cmd      配环境：找 Quartus、缺 OSS CAD Suite 自动下载、检测 VS Code 波形插件、写环境变量、体检
   添加工程.cmd  把 .vscode 装进你已有的工程目录（任务和脚本都在里面）
 
 用法
@@ -11,7 +11,7 @@ FPGA 环境安装包
 1) 先装好 Quartus II 13.0（版本和原来一致）
 2) 双击 安装.cmd，按提示走完
 3) 双击 添加工程.cmd，输入工程目录（含 .qpf 的目录，或装着多个工程的父目录）
-4) 重开 VS Code，打开那个工程目录，Tasks: Run Task 能看到 11 个任务
+4) 重开 VS Code，打开那个工程目录，Tasks: Run Task 能看到 13 个任务
 
 说明
 ----

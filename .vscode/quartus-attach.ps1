@@ -16,13 +16,15 @@ if (-not (Test-Path (Join-Path $templateVscode 'tasks.json'))) {
     exit 1
 }
 
-# ---------- 取 toolchain.json 里的 ossCadSuite（有就写进目标工程） ----------
+# ---------- 取 toolchain.json 里的 ossCadSuite 与 waveViewer（有就写进目标工程） ----------
 $ossPath = ""
+$tplWaveViewer = "gtkwave"
 $tc = Join-Path $templateVscode 'toolchain.json'
 if (Test-Path $tc) {
     try {
         $cfg = Get-Content -LiteralPath $tc -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($cfg.ossCadSuite) { $ossPath = $cfg.ossCadSuite }
+        if ($cfg.waveViewer -in @('gtkwave', 'vscode')) { $tplWaveViewer = $cfg.waveViewer }
     } catch { }
 }
 
@@ -126,6 +128,16 @@ foreach ($proj in $targets) {
         Copy-Item $oldTasks ($oldTasks + '.bak-' + (Get-Date -Format 'HHmmss')) -Force
     }
 
+    # 保留目标工程已配置的 waveViewer（没有则沿用模板）
+    $dstTc = Join-Path $dst 'toolchain.json'
+    $curWaveViewer = $tplWaveViewer
+    if (Test-Path $dstTc) {
+        try {
+            $dstCfg = Get-Content -LiteralPath $dstTc -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($dstCfg.waveViewer -in @('gtkwave', 'vscode')) { $curWaveViewer = $dstCfg.waveViewer }
+        } catch { }
+    }
+
     $n = 0
     foreach ($src in @(Get-ChildItem -LiteralPath $templateVscode -File -ErrorAction SilentlyContinue)) {
         Copy-Item -LiteralPath $src.FullName -Destination $dst -Force
@@ -137,8 +149,8 @@ foreach ($proj in $targets) {
 
     # 写 toolchain.json
     if ($ossPath) {
-        $json = '{' + "`r`n" + '  "ossCadSuite": "' + $ossPath.Replace('\', '\\') + '"' + "`r`n" + '}' + "`r`n"
-        [System.IO.File]::WriteAllText((Join-Path $dst 'toolchain.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
+        $json = '{' + "`r`n" + '  "ossCadSuite": "' + $ossPath.Replace('\', '\\') + '",' + "`r`n" + '  "waveViewer": "' + $curWaveViewer + '"' + "`r`n" + '}' + "`r`n"
+        [System.IO.File]::WriteAllText($dstTc, $json, (New-Object System.Text.UTF8Encoding($false)))
     }
 
     $installed += $proj
@@ -149,7 +161,7 @@ Write-Output ""
 Write-Output ("[完成] 共 " + $installed.Count + " 个目录：")
 foreach ($d in $installed) { Write-Output ("       " + $d) }
 Write-Output ""
-Write-Output "下一步：用 VS Code 打开这些目录 → Tasks: Run Task 应能看到 11 个任务"
+Write-Output "下一步：用 VS Code 打开这些目录 → Tasks: Run Task 应能看到 13 个任务"
 if (-not $ossPath) {
     Write-Output "注意：没读到有效的 ossCadSuite 路径，仿真可能不可用（先跑一次 安装.cmd）"
 }

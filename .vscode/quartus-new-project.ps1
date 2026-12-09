@@ -242,8 +242,8 @@ New-Item -ItemType Directory -Force -Path $projDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $projDir '.vscode') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $projDir 'rtl') | Out-Null
 
-# 顶层 Verilog 模板：只放注释，代码全部手写
-$topPath = Join-Path $projDir ($Name + '.v')
+# 顶层 Verilog 模板：统一放在 rtl\ 下，只放注释，代码全部手写
+$topPath = Join-Path (Join-Path $projDir 'rtl') ($Name + '.v')
 $topTpl = @"
 // 顶层模块：$Name
 // 手写你的 module ... endmodule；保存后 Ctrl+Shift+B 编译
@@ -258,7 +258,7 @@ project_new $Name -overwrite
 set_global_assignment -name FAMILY "$Family"
 set_global_assignment -name DEVICE $Device
 set_global_assignment -name TOP_LEVEL_ENTITY $Top
-set_global_assignment -name VERILOG_FILE $Name.v
+set_global_assignment -name VERILOG_FILE rtl/$Name.v
 set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
 project_close
 "@

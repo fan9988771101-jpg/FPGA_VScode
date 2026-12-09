@@ -34,8 +34,32 @@
       "problemMatcher": []
     },
     {
-      // 2) 顶层实体决定端口集合，所以排在配引脚之前
-      "label": "Quartus: 02 切换顶层实体",
+      // 2) 新建顶层实体：顶部输模块名回车一步完成（固定放 rtl\、登记 .qsf、设为顶层并打开）
+      "label": "Quartus: 02 新建顶层实体",
+      "detail": "顶部输入模块名回车 → 创建 rtl\\<模块>.v、登记 .qsf 并设为顶层实体",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy", "Bypass",
+        "-File", "${workspaceFolder}\\.vscode\\quartus-new-module.ps1",
+        "-Sel", "${input:moduleName}|1"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "focus": false,
+        "panel": "dedicated",
+        "clear": true,
+        "showReuseMessage": false
+      },
+      "problemMatcher": []
+    },
+    {
+      // 3) 顶层实体决定端口集合，所以排在配引脚之前
+      "label": "Quartus: 03 切换顶层实体",
       "detail": "扫描源码列出所有 module → 选序号 → 写入 .qsf",
       "type": "process",
       "command": "powershell.exe",
@@ -58,10 +82,10 @@
       "problemMatcher": []
     },
     {
-      // 3) 引脚：脚本解析顶层端口列菜单，选序号 + 填引脚号
+      // 4) 引脚：脚本解析顶层端口列菜单，选序号 + 填引脚号
       // focus=true：终端要能接收键盘输入
-      "label": "Quartus: 03 配置引脚",
-      "detail": "从顶层源码解析端口 → 选序号 → 输引脚号，写入 .qsf",
+      "label": "Quartus: 04 配置引脚",
+      "detail": "从顶层源码解析端口 → 逐个输引脚号（支持数字及 BGA 脚），写入 .qsf",
       "type": "process",
       "command": "powershell.exe",
       "args": [
@@ -83,8 +107,8 @@
       "problemMatcher": []
     },
     {
-      // 4) 新建 Testbench：读 .qsf 里的顶层实体，解析端口生成 tb\\<模块>_tb.v
-      "label": "Quartus: 04 新建 Testbench",
+      // 5) 新建 Testbench：读 .qsf 里的顶层实体，解析端口生成 tb\\<模块>_tb.v
+      "label": "Quartus: 05 新建 Testbench",
       "detail": "按当前顶层实体生成空白 tb\\<模块>_tb.v（内容自己写，终端给参考骨架）",
       "type": "process",
       "command": "powershell.exe",
@@ -106,10 +130,10 @@
       "problemMatcher": []
     },
     {
-      // 5) 运行仿真：iverilog 编译 tb + 设计文件 → vvp 执行 → 产出 .vcd
+      // 6) 运行仿真：iverilog 编译 tb + 设计文件 → vvp 执行 → 产出 .vcd
       // 编译错误按 "文件:行号" 进「问题」面板
-      "label": "Quartus: 05 运行仿真并看波形",
-      "detail": "编译执行 testbench，出 .vcd 并自动用 GTKWave 打开",
+      "label": "Quartus: 06 运行仿真并看波形",
+      "detail": "编译执行 testbench，出 .vcd 并按 toolchain.json 的波形查看器打开",
       "type": "process",
       "command": "powershell.exe",
       "args": [
@@ -152,12 +176,36 @@
       }
     },
     {
-      // 7) 日常一键：先编译（失败即停），成功后自动烧录
-      "label": "Quartus: 06 编译并烧录",
+      // 7) 切换波形查看器：GTKWave 外部窗口 / VS Code 内置窗口
+      "label": "Quartus: 07 切换波形查看器",
+      "detail": "在 GTKWave 与 VS Code 内置打开之间切换（写入 .vscode\\toolchain.json）",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy", "Bypass",
+        "-File", "${workspaceFolder}\\.vscode\\quartus-wave.ps1",
+        "-Switch"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated",
+        "clear": true,
+        "showReuseMessage": false
+      },
+      "problemMatcher": []
+    },
+    {
+      // 8) 日常一键：先编译（失败即停），成功后自动烧录
+      "label": "Quartus: 08 编译并烧录",
       "detail": "先编译，成功后自动烧录（编译失败不会烧）",
       "dependsOrder": "sequence",
       "dependsOn": [
-        "Quartus: 07 编译工程"
+        "Quartus: 09 编译工程"
       ],
       "type": "process",
       "command": "powershell.exe",
@@ -181,8 +229,8 @@
       "problemMatcher": []
     },
     {
-      // 5) 编译：目录即工程，和 Quartus 的用法一致
-      "label": "Quartus: 07 编译工程",
+      // 9) 编译：目录即工程，和 Quartus 的用法一致
+      "label": "Quartus: 09 编译工程",
       "detail": "后台编译，错误进「问题」面板（Ctrl+Shift+B）",
       "type": "process",
       "command": "powershell.exe",
@@ -231,8 +279,8 @@
       }
     },
     {
-      // 6) 只烧录，不编译（烧的是现有的 .sof）
-      "label": "Quartus: 08 烧录工程 (.sof)",
+      // 10) 只烧录，不编译（烧的是现有的 .sof）
+      "label": "Quartus: 10 烧录工程 (.sof)",
       "detail": "把 output_files\\<工程>.sof 烧进 FPGA（需下载器在线）",
       "type": "process",
       "command": "powershell.exe",
@@ -256,8 +304,8 @@
       "problemMatcher": []
     },
     {
-      // 7) 固化：SOF -> POF，烧到 EPCS 配置芯片，断电不丢
-      "label": "Quartus: 09 生成 .pof 固化文件",
+      // 11) 固化：SOF -> POF，烧到 EPCS 配置芯片，断电不丢
+      "label": "Quartus: 11 生成 .pof 固化文件",
       "detail": "quartus_cpf 转换，需要选板上的配置芯片型号",
       "type": "process",
       "command": "powershell.exe",
@@ -284,7 +332,7 @@
     {
       // 12) 同步模板：把最新 tasks.json + 脚本刷到所有工程子目录
       // 模板来源 = 当前 .vscode 目录；目标 = 同层所有带 .vscode 的工程
-      "label": "Quartus: 10 同步任务模板",
+      "label": "Quartus: 12 同步任务模板",
       "detail": "把当前 .vscode 的模板刷到所有工程的 .vscode（模板改了才需要跑）",
       "type": "process",
       "command": "powershell.exe",
@@ -306,8 +354,8 @@
       "problemMatcher": []
     },
     {
-      // 8) 环境自检：确认 PATH / QUARTUS_ROOTDIR 在这个窗口里是否生效
-      "label": "Quartus: 11 环境自检",
+      // 13) 环境自检：确认 PATH / QUARTUS_ROOTDIR 在这个窗口里是否生效
+      "label": "Quartus: 13 环境自检",
       "detail": "打印 QUARTUS_ROOTDIR、quartus_sh 路径与版本",
       "type": "shell",
       "command": "powershell",
@@ -332,6 +380,11 @@
       "id": "projectName",
       "type": "promptString",
       "description": "工程名（同时作为目录名和顶层模块名）；直接回车 = 取消"
+    },
+    {
+      "id": "moduleName",
+      "type": "promptString",
+      "description": "模块名"
     },
     {
       "id": "fpgaDevice",

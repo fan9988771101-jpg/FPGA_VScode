@@ -172,9 +172,17 @@ if ($oss) {
         Where-Object { Test-Path $_ })
     $targets = @($targets | Select-Object -Unique)
 
-    $json = '{' + "`r`n" + '  "ossCadSuite": "' + $oss.Replace('\', '\\') + '"' + "`r`n" + '}' + "`r`n"
     foreach ($t in $targets) {
-        [System.IO.File]::WriteAllText((Join-Path $t 'toolchain.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
+        $tcPath = Join-Path $t 'toolchain.json'
+        $wv = 'gtkwave'
+        if (Test-Path $tcPath) {
+            try {
+                $oldCfg = Get-Content -LiteralPath $tcPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($oldCfg.waveViewer -in @('gtkwave', 'vscode')) { $wv = $oldCfg.waveViewer }
+            } catch { }
+        }
+        $json = '{' + "`r`n" + '  "ossCadSuite": "' + $oss.Replace('\', '\\') + '",' + "`r`n" + '  "waveViewer": "' + $wv + '"' + "`r`n" + '}' + "`r`n"
+        [System.IO.File]::WriteAllText($tcPath, $json, (New-Object System.Text.UTF8Encoding($false)))
     }
     Write-Output ("     已写入 toolchain.json：" + $targets.Count + " 处")
 }
@@ -183,7 +191,107 @@ else {
 }
 
 
-# ==================== 3. 体检 ====================
+# ==================== 3. VS Code 波形插件 ====================
+function Find-CodeCli {
+    $cmd = Get-Command code -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($p in @(
+        (Join-Path $env:LOCALAPPDATA 'Programs\Microsoft VS Code\bin\code.cmd'),
+        'C:\Program Files\Microsoft VS Code\bin\code.cmd',
+        'D:\VS Code\Microsoft VS Code\bin\code.cmd'
+    )) {
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+    }
+    return ""
+}
+
+function Find-VsCodeWaveExt([string]$CodeExe) {
+    try {
+        $exts = @(& $CodeExe --list-extensions 2>&1 | ForEach-Object { "$_" })
+        foreach ($e in $exts) {
+            if ($e -match '(?i)(vaporview|surfer|wavetrace|vcd-?viewer|waveform)') {
+                return $e.Trim()
+            }
+        }
+    } catch { }
+    return ""
+}
+
+function Set-VaporViewDefaults {
+    $vsUserDir = Join-Path $env:APPDATA 'Code\User'
+    $settingsPath = Join-Path $vsUserDir 'settings.json'
+    try {
+        New-Item -ItemType Directory -Force -Path $vsUserDir | Out-Null
+        $obj = $null
+        if (Test-Path -LiteralPath $settingsPath) {
+            $raw = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8
+            if ($raw -and $raw.Trim()) {
+                $obj = $raw | ConvertFrom-Json
+            }
+        }
+        if ($null -eq $obj) { $obj = New-Object PSObject }
+        $defaults = [ordered]@{
+            'vaporview.defaultNameType'    = 'signalName'
+            'vaporview.defaultAutoReload'  = $true
+            'vaporview.promptLoadSettings' = 'Always'
+        }
+        $changed = $false
+        foreach ($k in $defaults.Keys) {
+            $prop = $obj.PSObject.Properties[$k]
+            if ($null -eq $prop) {
+                $obj | Add-Member -NotePropertyName $k -NotePropertyValue $defaults[$k]
+                $changed = $true
+            }
+        }
+        if ($changed) {
+            $json = ($obj | ConvertTo-Json -Depth 10) + "`r`n"
+            [System.IO.File]::WriteAllText($settingsPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+            Write-Output "     已写入 VaporView 默认设置（短信号名 / 自动刷新 / 自动静默保存会话）"
+        }
+    }
+    catch {
+        Write-Output "     [提示] 未能自动写入 VS Code settings.json（可手动设置 vaporview.defaultNameType = signalName）"
+    }
+}
+
+$codeExe = Find-CodeCli
+$waveExt = ""
+$defaultWaveExt = 'lramseyer.vaporview'
+
+if ($codeExe) {
+    $waveExt = Find-VsCodeWaveExt $codeExe
+    if ($waveExt) {
+        Write-Output ("[OK] VS Code 波形插件: " + $waveExt)
+    }
+    else {
+        Write-Output ""
+        Write-Output "[!] 没找到 VS Code 内置波形查看插件（不装不影响 GTKWave）"
+        $ans = Read-Host ("现在自动安装 VaporView（" + $defaultWaveExt + "）？(直接回车 = 是，输入 n = 跳过)")
+        if (-not $ans -or $ans.Trim().ToLower() -ne 'n') {
+            Write-Output ("[安装] 正在执行：code --install-extension " + $defaultWaveExt + " ...")
+            & $codeExe --install-extension $defaultWaveExt 2>&1 | ForEach-Object { if ("$_".Trim()) { Write-Output ("     " + $_) } }
+            if ($LASTEXITCODE -eq 0) {
+                $waveExt = $defaultWaveExt
+                Write-Output ("[OK] 已安装: " + $waveExt)
+            }
+            else {
+                Write-Output "[!] 安装失败（可联网后重跑本脚本，或使用 GTKWave）"
+            }
+        }
+        else {
+            Write-Output "[!] 已跳过 VS Code 波形插件（仍可使用 GTKWave，或稍后在任务中安装）"
+        }
+    }
+    if ($waveExt -match '(?i)vaporview') {
+        Set-VaporViewDefaults
+    }
+}
+else {
+    Write-Output "[!] 没找到 code 命令，跳过 VS Code 波形插件检测（仍可使用 GTKWave）"
+}
+
+
+# ==================== 4. 体检 ====================
 Write-Output ""
 Write-Output "======================================"
 Write-Output "  环境检查"
@@ -200,6 +308,12 @@ Chk 'quartus_sh' ([bool]$qsh -and (Test-Path $qsh)) $(if ($qsh) { $qsh } else { 
 foreach ($exe in 'iverilog.exe', 'vvp.exe', 'gtkwave.exe') {
     $p = if ($oss) { Join-Path $oss ('bin\' + $exe) } else { '' }
     Chk $exe ([bool]$p -and (Test-Path $p)) $(if ($p) { $p } else { '-' })
+}
+if ($waveExt) {
+    Write-Output ("  {0} {1,-16} {2}" -f '[OK]  ', 'VSCode波形插件', $waveExt)
+}
+else {
+    Write-Output ("  {0} {1,-16} {2}" -f '[可选]', 'VSCode波形插件', '未安装（可用 GTKWave）')
 }
 
 Write-Output ""
