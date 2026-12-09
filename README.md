@@ -1,4 +1,4 @@
-# Quartus II 13.0 × VS Code 一体化开发工具链使用说明（v2.0）
+# Quartus II 13.0 × VS Code 一体化开发工具链使用说明（v2.1）
 
 本工具链通过 **VS Code Tasks + PowerShell 包装脚本 + Quartus CLI + OSS CAD Suite**，将 Quartus II 13.0 的工程创建、顶层切换、引脚配置、RTL 仿真看波形、编译报错跳转、JTAG 烧录与固化转换整合进 VS Code，无需频繁打开 Quartus 图形界面即可完成日常 FPGA 开发。
 
@@ -19,7 +19,7 @@
 ```text
 FPGA_VScode_install/
 ├── 安装.cmd                    # 入口 1：一键配置环境变量、探测/安装工具链并体检
-├── 添加工程.cmd                # 入口 2：将 .vscode 模板批量注入已有工程目录
+├── 添加工程.cmd                # 入口 2：向工程批量添加或更新覆盖 .vscode 模板
 ├── 如何安装.txt                # 极简快速上手提示
 └── .vscode/
     ├── tasks.json              # VS Code 13 个标准任务与器件/配置芯片下拉菜单
@@ -58,15 +58,17 @@ FPGA_VScode_install/
    - **更新配置并体检**：设置 `OSS_CAD_SUITE` 环境变量，写入 `.vscode\toolchain.json`，并输出环境检查结果。
 4. 配置完成后，**完全关闭并重新打开 VS Code**，使新环境变量生效。
 
-### 第 2 步：接入已有工程（或工作区根目录）
+### 第 2 步：添加或更新工程（单工程 / 多工程父目录）
 
 1. 双击运行 **`添加工程.cmd`**。
-2. 输入要装入 `.vscode` 的目录路径：
+2. 输入要添加或更新 `.vscode` 的目录路径：
    - 可以是**单个工程目录**（无论是否已有 `.qpf`）；
-   - 可以是**包含多个工程的父目录**（脚本会自动识别内含 `.qpf` 或 `.v/.sv` 的子目录，自动跳过 `db`、`incremental_db`、`output_files`、`simulation`、`tb`、`.vscode`、`.git`）；
+   - 可以是**包含多个工程的父目录**（脚本会自动识别内含 `.qpf`、已有 `.vscode` 或有 `.v/.sv` 源码的子目录，自动跳过 `db`、`incremental_db`、`output_files`、`simulation`、`tb`、`rtl`、`.vscode`、`.git`）；
    - 支持同时输入多个路径，用英文分号 `;` 隔开。
-3. 核对终端列出的目标目录清单，回车确认安装（若目标目录已存在旧的 `tasks.json`，会自动备份为 `tasks.json.bak-HHmmss`）。
-4. 用 VS Code 打开工程目录，按 `Ctrl+Shift+P` → 输入 `Tasks: Run Task`，即可看到全部 13 个 Quartus 任务。
+3. 核对终端列出的目标目录与操作类型：
+   - **无 `.vscode`** → `[新增]`（创建 `.vscode` 并复制全套任务与脚本）；
+   - **已有 `.vscode`** → `[更新覆盖]`（用最新模板直接覆盖任务与脚本，自动保留该工程原有的 `waveViewer` 波形查看器设置）。
+4. 回车确认执行。用 VS Code 打开工程目录，按 `Ctrl+Shift+P` → 输入 `Tasks: Run Task`，即可看到全部 13 个 Quartus 任务。以后工具升级时，重新跑一遍 **`添加工程.cmd`** 即可一键更新所有已有工程。
 
 ---
 

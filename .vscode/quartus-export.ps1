@@ -83,7 +83,7 @@ $attachCmd = @"
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-echo 正在把 .vscode 装进你的工程...
+echo 正在添加/更新工程 .vscode...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0.vscode\quartus-attach.ps1"
 if errorlevel 1 echo.
 echo.
@@ -100,7 +100,7 @@ FPGA 环境安装包
 两个双击即可运行的入口：
 
   安装.cmd      配环境：找 Quartus、缺 OSS CAD Suite 自动下载、检测 VS Code 波形插件、写环境变量、体检
-  添加工程.cmd  把 .vscode 装进你已有的工程目录（任务和脚本都在里面）
+  添加工程.cmd  添加或更新工程的 .vscode（无 .vscode 为新增，已有则更新覆盖）
 
 用法
 ----
@@ -114,7 +114,7 @@ FPGA 环境安装包
 · 全部功能都在 .vscode 里，装到哪个工程都能用
 · 环境变量写用户级，不需要管理员
 · 每个工程的 .vscode\toolchain.json 记录 OSS CAD Suite 的路径
-· 已经有 .vscode 的工程可以直接跳过第 3 步
+· 以后工具升级，重跑 添加工程.cmd 即可一键更新覆盖已有工程的 .vscode
 '@
 [System.IO.File]::WriteAllText((Join-Path $OutDir '如何安装.txt'), $readme, (New-Object System.Text.UTF8Encoding($false)))
 Write-Output "  [生成] 如何安装.txt"
